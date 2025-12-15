@@ -19,16 +19,41 @@ public record Config(
     public record LLMConfig(
         String provider,
         String api_key,
-        String model
+        String model,
+        Integer max_tokens,
+        Double temperature,
+        Boolean streaming,
+        ThinkingConfig thinking
     ) {
         public String resolvedApiKey() {
-            if (api_key.startsWith("${") && api_key.endsWith("}")) {
+            if (api_key != null && api_key.startsWith("${") && api_key.endsWith("}")) {
                 String envVar = api_key.substring(2, api_key.length() - 1);
                 return System.getenv(envVar);
             }
             return api_key;
         }
+
+        public int maxTokens() {
+            return max_tokens != null ? max_tokens : 8192;
+        }
+
+        public boolean isStreaming() {
+            return streaming != null ? streaming : true;
+        }
+
+        public boolean thinkingEnabled() {
+            return thinking != null && thinking.enabled != null && thinking.enabled;
+        }
+
+        public int thinkingBudget() {
+            return thinking != null && thinking.budget_tokens != null ? thinking.budget_tokens : 4000;
+        }
     }
+
+    public record ThinkingConfig(
+        Boolean enabled,
+        Integer budget_tokens
+    ) {}
 
     public record RuntimeConfig(
         long idle_interval_ms,
@@ -52,9 +77,17 @@ public record Config(
 
     public static Config defaults() {
         return new Config(
-            new LLMConfig("anthropic", System.getenv("ANTHROPIC_API_KEY"), "claude-sonnet-4-20250514"),
+            new LLMConfig(
+                "anthropic",
+                System.getenv("ANTHROPIC_API_KEY"),
+                "claude-haiku-4-5-20241022",  // Default to Haiku 4.5
+                8192,
+                null,
+                true,  // streaming enabled by default
+                new ThinkingConfig(false, 4000)  // thinking disabled by default
+            ),
             new RuntimeConfig(5000, 100, true),  // interactive=true by default
-            new SafetyConfig(10000, List.of("com.god.Runtime", "com.god.Memory", "com.god.Store"))
+            new SafetyConfig(10000, List.of("com.god.core.ClassRegistry", "com.god.core.Compiler", "com.god.core.Deployer"))
         );
     }
 }
