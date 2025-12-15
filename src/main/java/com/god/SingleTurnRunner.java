@@ -117,9 +117,9 @@ public class SingleTurnRunner implements AutoCloseable {
         introspectorTools.getIntrospector().setClassLoader(deployer.getClassLoader());
         introspectorTools.registerWith(tools);
 
-        // Register self-modification tools, passing the introspector for class registration
+        // Register self-modification tools, passing the introspector and session for class registration/persistence
         SelfModificationTools selfModTools = new SelfModificationTools(
-            compiler, deployer, workingDir, introspectorTools.getIntrospector());
+            compiler, deployer, workingDir, introspectorTools.getIntrospector(), session);
         selfModTools.registerWith(tools);
 
         log.info("Registered {} tools (introspection + self-modification)", tools.getDefinitions().size());
