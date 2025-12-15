@@ -10,6 +10,8 @@ import com.god.llm.StreamHandler;
 import com.god.llm.message.*;
 import com.god.llm.tool.DefaultToolRegistry;
 import com.god.llm.tool.ToolRegistry;
+import com.god.session.Checkpoint;
+import com.god.session.Checkpoints;
 import com.god.session.SQLiteSessionStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,15 +76,20 @@ public class SingleTurnRunner implements AutoCloseable {
         this.llm = new AnthropicAdapter(config.llm().resolvedApiKey(), config.llm().model());
         this.tools = new DefaultToolRegistry();
 
-        // Register introspection tools
-        IntrospectorTools introspectorTools = new IntrospectorTools();
-        introspectorTools.registerWith(tools);
-
-        // Register self-modification tools
+        // Create compiler and deployer first
         Path workingDir = Path.of(System.getProperty("user.dir"));
         Compiler compiler = Compiler.createWithTempDir();
         Deployer deployer = new Deployer(compiler);
-        SelfModificationTools selfModTools = new SelfModificationTools(compiler, deployer, workingDir);
+
+        // Register introspection tools with deployer's classloader
+        IntrospectorTools introspectorTools = new IntrospectorTools();
+        // CRITICAL: Share the classloader so Introspector can see deployed classes
+        introspectorTools.getIntrospector().setClassLoader(deployer.getClassLoader());
+        introspectorTools.registerWith(tools);
+
+        // Register self-modification tools, passing the introspector for class registration
+        SelfModificationTools selfModTools = new SelfModificationTools(
+            compiler, deployer, workingDir, introspectorTools.getIntrospector());
         selfModTools.registerWith(tools);
 
         log.info("Registered {} tools (introspection + self-modification)", tools.getDefinitions().size());
@@ -92,9 +99,17 @@ public class SingleTurnRunner implements AutoCloseable {
      * Execute a single turn with the given prompt.
      */
     public void run(String prompt) throws Exception {
-        // Load history from session
-        List<Message> history = new ArrayList<>(session.loadMessages());
-        log.info("Loaded {} messages from session", history.size());
+        // Load context with checkpoint support
+        Checkpoint checkpoint = session.getLatestCheckpoint();
+        List<Message> recentMessages = checkpoint != null
+            ? session.loadMessagesAfterCheckpoint()
+            : session.loadMessages();
+
+        List<Message> history = new ArrayList<>(
+            Checkpoints.buildContextWithCheckpoint(checkpoint, recentMessages)
+        );
+        log.info("Loaded {} messages from session (checkpoint: {})",
+            recentMessages.size(), checkpoint != null ? "yes" : "no");
 
         // Add user message
         Message userMsg = Message.user(prompt);
@@ -136,6 +151,53 @@ public class SingleTurnRunner implements AutoCloseable {
             session.recordUsage(response.usage().inputTokens(), response.usage().outputTokens());
             log.info("Tokens used: in={}, out={}",
                 response.usage().inputTokens(), response.usage().outputTokens());
+        }
+
+        // Check if checkpoint is needed
+        if (config.checkpointEnabled()) {
+            long afterMessageId = checkpoint != null ? checkpoint.afterMessageId() : 0;
+            int messagesSinceCheckpoint = session.getMessageCountSince(afterMessageId);
+
+            if (Checkpoints.shouldCheckpoint(messagesSinceCheckpoint, config.checkpointThreshold())) {
+                createCheckpoint();
+            }
+        }
+    }
+
+    /**
+     * Create a checkpoint by summarizing recent messages.
+     */
+    private void createCheckpoint() {
+        try {
+            Checkpoint latest = session.getLatestCheckpoint();
+            List<Message> toSummarize = latest != null
+                ? session.loadMessagesAfterCheckpoint()
+                : session.loadMessages();
+
+            if (toSummarize.isEmpty()) {
+                log.debug("No messages to summarize for checkpoint");
+                return;
+            }
+
+            String summarizationPrompt = Checkpoints.buildSummarizationPrompt(toSummarize);
+
+            // Direct LLM call for summarization - no streaming needed
+            ChatResponse response = llm.chat(ChatRequest.builder()
+                .model(config.llm().model())
+                .maxTokens(1000)
+                .systemPrompt("You are a summarizer. Be concise and focus on key information.")
+                .messages(List.of(Message.user(summarizationPrompt)))
+                .stream(false)
+                .build());
+
+            String summary = response.getText();
+            long lastMessageId = session.getLastMessageId();
+            session.createCheckpoint(summary, lastMessageId);
+
+            log.info("Created checkpoint after message {} ({} messages summarized)",
+                lastMessageId, toSummarize.size());
+        } catch (Exception e) {
+            log.warn("Checkpoint creation failed, continuing: {}", e.getMessage());
         }
     }
 

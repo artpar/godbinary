@@ -43,7 +43,10 @@ class SQLiteSessionStoreTest {
             assertNotNull(session.createdAt());
         }
 
-        assertTrue(Files.exists(tempDir.resolve("test.db")));
+        // Session is now a folder with session.db inside
+        assertTrue(Files.exists(tempDir.resolve("test/session.db")));
+        assertTrue(Files.isDirectory(tempDir.resolve("test/classes")));
+        assertTrue(Files.isDirectory(tempDir.resolve("test/sources")));
     }
 
     @Test
@@ -122,11 +125,13 @@ class SQLiteSessionStoreTest {
     void deleteSession() throws Exception {
         try (var store = SQLiteSessionStore.create("todelete")) {}
 
-        assertTrue(Files.exists(tempDir.resolve("todelete.db")));
+        // Session is now a folder
+        assertTrue(Files.exists(tempDir.resolve("todelete/session.db")));
 
         SQLiteSessionStore.deleteSession("todelete");
 
-        assertFalse(Files.exists(tempDir.resolve("todelete.db")));
+        // Entire folder should be deleted
+        assertFalse(Files.exists(tempDir.resolve("todelete")));
     }
 
     @Test
@@ -329,6 +334,132 @@ class SQLiteSessionStoreTest {
             List<ClassState> classes = store.loadClasses();
             assertEquals(1, classes.size());
             assertEquals("Test", classes.get(0).className());
+        }
+    }
+
+    // --- Checkpoint Tests ---
+
+    @Test
+    @DisplayName("Create and get checkpoint")
+    void createAndGetCheckpoint() throws Exception {
+        try (SQLiteSessionStore store = SQLiteSessionStore.create("checkpoint1")) {
+            // Add some messages first
+            store.appendMessage(Message.user("Hello"));
+            store.appendMessage(Message.assistant("Hi"));
+
+            // Create checkpoint
+            store.createCheckpoint("Test summary", 2);
+
+            Checkpoint cp = store.getLatestCheckpoint();
+
+            assertNotNull(cp);
+            assertEquals("Test summary", cp.summary());
+            assertEquals(2, cp.afterMessageId());
+            assertNotNull(cp.createdAt());
+        }
+    }
+
+    @Test
+    @DisplayName("Get latest checkpoint returns newest")
+    void getLatestCheckpoint_returnsNewest() throws Exception {
+        try (SQLiteSessionStore store = SQLiteSessionStore.create("checkpoint2")) {
+            store.createCheckpoint("First summary", 5);
+            store.createCheckpoint("Second summary", 10);
+
+            Checkpoint cp = store.getLatestCheckpoint();
+
+            assertEquals("Second summary", cp.summary());
+            assertEquals(10, cp.afterMessageId());
+        }
+    }
+
+    @Test
+    @DisplayName("Get latest checkpoint returns null when none exist")
+    void getLatestCheckpoint_returnsNull_whenNoneExist() throws Exception {
+        try (SQLiteSessionStore store = SQLiteSessionStore.create("checkpoint3")) {
+            Checkpoint cp = store.getLatestCheckpoint();
+            assertNull(cp);
+        }
+    }
+
+    @Test
+    @DisplayName("Load messages after checkpoint")
+    void loadMessagesAfterCheckpoint() throws Exception {
+        try (SQLiteSessionStore store = SQLiteSessionStore.create("checkpoint4")) {
+            // Add 10 messages
+            for (int i = 1; i <= 10; i++) {
+                store.appendMessage(Message.user("Msg " + i));
+            }
+
+            // Get message ID at position 5
+            long checkpointMessageId = 5;
+
+            // Create checkpoint after message 5
+            store.createCheckpoint("Summary of first 5 messages", checkpointMessageId);
+
+            // Load messages after checkpoint
+            List<Message> after = store.loadMessagesAfterCheckpoint();
+
+            assertEquals(5, after.size());
+            assertEquals("Msg 6", after.get(0).getText());
+            assertEquals("Msg 10", after.get(4).getText());
+        }
+    }
+
+    @Test
+    @DisplayName("Load messages after checkpoint returns all when no checkpoint")
+    void loadMessagesAfterCheckpoint_returnsAll_whenNoCheckpoint() throws Exception {
+        try (SQLiteSessionStore store = SQLiteSessionStore.create("checkpoint5")) {
+            store.appendMessage(Message.user("Msg 1"));
+            store.appendMessage(Message.user("Msg 2"));
+
+            List<Message> messages = store.loadMessagesAfterCheckpoint();
+
+            assertEquals(2, messages.size());
+        }
+    }
+
+    @Test
+    @DisplayName("Get last message ID")
+    void getLastMessageId() throws Exception {
+        try (SQLiteSessionStore store = SQLiteSessionStore.create("checkpoint6")) {
+            assertEquals(0, store.getLastMessageId());
+
+            store.appendMessage(Message.user("First"));
+            assertTrue(store.getLastMessageId() > 0);
+
+            long firstId = store.getLastMessageId();
+            store.appendMessage(Message.user("Second"));
+            assertTrue(store.getLastMessageId() > firstId);
+        }
+    }
+
+    @Test
+    @DisplayName("Get message count since")
+    void getMessageCountSince() throws Exception {
+        try (SQLiteSessionStore store = SQLiteSessionStore.create("checkpoint7")) {
+            for (int i = 0; i < 10; i++) {
+                store.appendMessage(Message.user("Msg " + i));
+            }
+
+            assertEquals(10, store.getMessageCountSince(0));
+            assertEquals(5, store.getMessageCountSince(5));
+            assertEquals(0, store.getMessageCountSince(10));
+        }
+    }
+
+    @Test
+    @DisplayName("Checkpoints persist across close/open")
+    void checkpointsPersistAcrossReopen() throws Exception {
+        try (SQLiteSessionStore store = SQLiteSessionStore.create("checkpoint8")) {
+            store.createCheckpoint("Persisted summary", 42);
+        }
+
+        try (SQLiteSessionStore store = SQLiteSessionStore.open("checkpoint8")) {
+            Checkpoint cp = store.getLatestCheckpoint();
+            assertNotNull(cp);
+            assertEquals("Persisted summary", cp.summary());
+            assertEquals(42, cp.afterMessageId());
         }
     }
 }

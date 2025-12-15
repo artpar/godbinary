@@ -14,8 +14,23 @@ import java.util.Map;
 public record Config(
     LLMConfig llm,
     RuntimeConfig runtime,
-    SafetyConfig safety
+    SafetyConfig safety,
+    CheckpointConfig checkpoint
 ) {
+    /**
+     * Get the checkpoint threshold (number of messages before creating a checkpoint).
+     * Defaults to 20 if not configured.
+     */
+    public int checkpointThreshold() {
+        return checkpoint != null && checkpoint.threshold != null ? checkpoint.threshold : 20;
+    }
+
+    /**
+     * Check if checkpointing is enabled.
+     */
+    public boolean checkpointEnabled() {
+        return checkpoint == null || checkpoint.enabled == null || checkpoint.enabled;
+    }
     public record LLMConfig(
         String provider,
         String api_key,
@@ -66,6 +81,11 @@ public record Config(
         List<String> protected_classes
     ) {}
 
+    public record CheckpointConfig(
+        Boolean enabled,
+        Integer threshold
+    ) {}
+
     public static Config load() throws IOException {
         ObjectMapper mapper = new ObjectMapper(new YAMLFactory());
         File configFile = new File("config/god.yaml");
@@ -87,7 +107,8 @@ public record Config(
                 new ThinkingConfig(false, 4000)  // thinking disabled by default
             ),
             new RuntimeConfig(5000, 100, true),  // interactive=true by default
-            new SafetyConfig(10000, List.of("com.god.core.ClassRegistry", "com.god.core.Compiler", "com.god.core.Deployer"))
+            new SafetyConfig(10000, List.of("com.god.core.ClassRegistry", "com.god.core.Compiler", "com.god.core.Deployer")),
+            new CheckpointConfig(true, 20)  // checkpoint every 20 messages by default
         );
     }
 }

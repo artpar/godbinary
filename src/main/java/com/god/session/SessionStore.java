@@ -65,6 +65,46 @@ public interface SessionStore extends AutoCloseable {
      */
     TokenUsage getTotalUsage();
 
+    // --- Checkpoint Management ---
+
+    /**
+     * Create a checkpoint with a summary of messages up to afterMessageId.
+     *
+     * @param summary        the summarized content
+     * @param afterMessageId the message ID after which this checkpoint applies
+     */
+    void createCheckpoint(String summary, long afterMessageId);
+
+    /**
+     * Get the latest checkpoint for this session.
+     *
+     * @return the most recent checkpoint, or null if none exists
+     */
+    Checkpoint getLatestCheckpoint();
+
+    /**
+     * Load messages that occurred after the latest checkpoint.
+     * If no checkpoint exists, returns all messages.
+     *
+     * @return list of messages after the checkpoint
+     */
+    List<Message> loadMessagesAfterCheckpoint();
+
+    /**
+     * Get the ID of the most recent message.
+     *
+     * @return the last message ID, or 0 if no messages
+     */
+    long getLastMessageId();
+
+    /**
+     * Get count of messages since a given message ID.
+     *
+     * @param afterMessageId the message ID to count from
+     * @return count of messages with id > afterMessageId
+     */
+    int getMessageCountSince(long afterMessageId);
+
     /**
      * Close the store and release resources.
      */

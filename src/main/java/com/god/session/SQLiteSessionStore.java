@@ -19,7 +19,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * SQLite-based session persistence.
+ * SQLite-based session persistence with folder structure.
+ *
+ * Each session is stored as a folder containing:
+ * - session.db: SQLite database for messages, metadata, and class info
+ * - classes/: Directory with compiled .class files
+ * - sources/: Directory with .java source files
  */
 public class SQLiteSessionStore implements SessionStore {
     private static final Logger log = LoggerFactory.getLogger(SQLiteSessionStore.class);
@@ -29,12 +34,39 @@ public class SQLiteSessionStore implements SessionStore {
 
     private final Connection connection;
     private final String sessionName;
+    private final Path sessionDir;
+    private final Path classesDir;
+    private final Path sourcesDir;
     private long sessionId;
 
-    private SQLiteSessionStore(Connection connection, String sessionName, long sessionId) {
+    private SQLiteSessionStore(Connection connection, String sessionName, Path sessionDir, long sessionId) {
         this.connection = connection;
         this.sessionName = sessionName;
+        this.sessionDir = sessionDir;
+        this.classesDir = sessionDir.resolve("classes");
+        this.sourcesDir = sessionDir.resolve("sources");
         this.sessionId = sessionId;
+    }
+
+    /**
+     * Get the session directory path.
+     */
+    public Path getSessionDir() {
+        return sessionDir;
+    }
+
+    /**
+     * Get the classes directory path.
+     */
+    public Path getClassesDir() {
+        return classesDir;
+    }
+
+    /**
+     * Get the sources directory path.
+     */
+    public Path getSourcesDir() {
+        return sourcesDir;
     }
 
     /**
@@ -55,13 +87,27 @@ public class SQLiteSessionStore implements SessionStore {
      * Create a new session.
      */
     public static SQLiteSessionStore create(String name) throws SQLException, IOException {
-        Files.createDirectories(sessionsDir);
-        Path dbPath = sessionsDir.resolve(name + ".db");
+        return create(name, sessionsDir);
+    }
 
-        if (Files.exists(dbPath)) {
+    /**
+     * Create a new session in a specific base directory.
+     */
+    public static SQLiteSessionStore create(String name, Path baseDir) throws SQLException, IOException {
+        Files.createDirectories(baseDir);
+
+        // Session is a folder
+        Path sessionDir = baseDir.resolve(name);
+        if (Files.exists(sessionDir)) {
             throw new IllegalArgumentException("Session already exists: " + name);
         }
 
+        // Create session folder structure
+        Files.createDirectories(sessionDir);
+        Files.createDirectories(sessionDir.resolve("classes"));
+        Files.createDirectories(sessionDir.resolve("sources"));
+
+        Path dbPath = sessionDir.resolve("session.db");
         String url = "jdbc:sqlite:" + dbPath.toAbsolutePath();
         Connection conn = DriverManager.getConnection(url);
 
@@ -81,7 +127,7 @@ public class SQLiteSessionStore implements SessionStore {
                 rs.next();
                 long sessionId = rs.getLong(1);
                 log.info("Created session: {} (id={})", name, sessionId);
-                return new SQLiteSessionStore(conn, name, sessionId);
+                return new SQLiteSessionStore(conn, name, sessionDir, sessionId);
             }
         }
     }
@@ -90,11 +136,27 @@ public class SQLiteSessionStore implements SessionStore {
      * Open an existing session.
      */
     public static SQLiteSessionStore open(String name) throws SQLException, IOException {
-        Path dbPath = sessionsDir.resolve(name + ".db");
+        return open(name, sessionsDir);
+    }
 
-        if (!Files.exists(dbPath)) {
+    /**
+     * Open an existing session from a specific base directory.
+     */
+    public static SQLiteSessionStore open(String name, Path baseDir) throws SQLException, IOException {
+        Path sessionDir = baseDir.resolve(name);
+
+        if (!Files.exists(sessionDir) || !Files.isDirectory(sessionDir)) {
             throw new IllegalArgumentException("Session does not exist: " + name);
         }
+
+        Path dbPath = sessionDir.resolve("session.db");
+        if (!Files.exists(dbPath)) {
+            throw new IllegalArgumentException("Session database not found: " + dbPath);
+        }
+
+        // Ensure classes and sources directories exist
+        Files.createDirectories(sessionDir.resolve("classes"));
+        Files.createDirectories(sessionDir.resolve("sources"));
 
         String url = "jdbc:sqlite:" + dbPath.toAbsolutePath();
         Connection conn = DriverManager.getConnection(url);
@@ -107,7 +169,7 @@ public class SQLiteSessionStore implements SessionStore {
                 if (rs.next()) {
                     long sessionId = rs.getLong("id");
                     log.info("Opened session: {} (id={})", name, sessionId);
-                    return new SQLiteSessionStore(conn, name, sessionId);
+                    return new SQLiteSessionStore(conn, name, sessionDir, sessionId);
                 } else {
                     conn.close();
                     throw new IllegalStateException("Session record not found: " + name);
@@ -120,11 +182,18 @@ public class SQLiteSessionStore implements SessionStore {
      * Open existing session or create if it doesn't exist.
      */
     public static SQLiteSessionStore openOrCreate(String name) throws SQLException, IOException {
-        Path dbPath = sessionsDir.resolve(name + ".db");
-        if (Files.exists(dbPath)) {
-            return open(name);
+        return openOrCreate(name, sessionsDir);
+    }
+
+    /**
+     * Open existing session or create if it doesn't exist from a specific base directory.
+     */
+    public static SQLiteSessionStore openOrCreate(String name, Path baseDir) throws SQLException, IOException {
+        Path sessionDir = baseDir.resolve(name);
+        if (Files.exists(sessionDir) && Files.isDirectory(sessionDir)) {
+            return open(name, baseDir);
         } else {
-            return create(name);
+            return create(name, baseDir);
         }
     }
 
@@ -132,17 +201,22 @@ public class SQLiteSessionStore implements SessionStore {
      * List all available sessions.
      */
     public static List<String> listSessions() throws IOException {
-        if (!Files.exists(sessionsDir)) {
+        return listSessions(sessionsDir);
+    }
+
+    /**
+     * List all available sessions from a specific base directory.
+     */
+    public static List<String> listSessions(Path baseDir) throws IOException {
+        if (!Files.exists(baseDir)) {
             return List.of();
         }
 
         List<String> sessions = new ArrayList<>();
-        try (var stream = Files.list(sessionsDir)) {
-            stream.filter(p -> p.toString().endsWith(".db"))
-                  .forEach(p -> {
-                      String fileName = p.getFileName().toString();
-                      sessions.add(fileName.substring(0, fileName.length() - 3));
-                  });
+        try (var stream = Files.list(baseDir)) {
+            stream.filter(Files::isDirectory)
+                  .filter(p -> Files.exists(p.resolve("session.db")))
+                  .forEach(p -> sessions.add(p.getFileName().toString()));
         }
         return sessions;
     }
@@ -151,8 +225,26 @@ public class SQLiteSessionStore implements SessionStore {
      * Delete a session.
      */
     public static void deleteSession(String name) throws IOException {
-        Path dbPath = sessionsDir.resolve(name + ".db");
-        Files.deleteIfExists(dbPath);
+        deleteSession(name, sessionsDir);
+    }
+
+    /**
+     * Delete a session from a specific base directory.
+     */
+    public static void deleteSession(String name, Path baseDir) throws IOException {
+        Path sessionDir = baseDir.resolve(name);
+        if (Files.exists(sessionDir) && Files.isDirectory(sessionDir)) {
+            // Delete all files in the session folder recursively
+            Files.walk(sessionDir)
+                .sorted((a, b) -> -a.compareTo(b)) // Delete children first
+                .forEach(p -> {
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (IOException e) {
+                        log.warn("Failed to delete: {}", p, e);
+                    }
+                });
+        }
         log.info("Deleted session: {}", name);
     }
 
@@ -211,7 +303,18 @@ public class SQLiteSessionStore implements SessionStore {
                 )
                 """);
 
+            stmt.executeUpdate("""
+                CREATE TABLE IF NOT EXISTS checkpoint (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id INTEGER NOT NULL REFERENCES session(id),
+                    after_message_id INTEGER NOT NULL,
+                    summary TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """);
+
             stmt.executeUpdate("CREATE INDEX IF NOT EXISTS idx_message_session ON message(session_id)");
+            stmt.executeUpdate("CREATE INDEX IF NOT EXISTS idx_checkpoint_session ON checkpoint(session_id)");
             stmt.executeUpdate("CREATE INDEX IF NOT EXISTS idx_content_message ON content_block(message_id)");
             stmt.executeUpdate("CREATE INDEX IF NOT EXISTS idx_class_session ON class_state(session_id)");
         }
@@ -403,6 +506,7 @@ public class SQLiteSessionStore implements SessionStore {
 
     @Override
     public void saveClass(String className, String origin, String sourceText, byte[] bytecode) {
+        // Save to SQLite
         try (PreparedStatement stmt = connection.prepareStatement("""
                 INSERT INTO class_state (session_id, class_name, origin, source_text, bytecode, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -420,19 +524,60 @@ public class SQLiteSessionStore implements SessionStore {
             stmt.setString(6, Instant.now().toString());
             stmt.executeUpdate();
         } catch (SQLException e) {
-            throw new RuntimeException("Failed to save class", e);
+            throw new RuntimeException("Failed to save class to database", e);
+        }
+
+        // Also write files to disk
+        try {
+            // Convert class name to path: com.example.Foo -> com/example/Foo
+            String classPath = className.replace('.', '/');
+
+            // Write .class file
+            if (bytecode != null && bytecode.length > 0) {
+                Path classFile = classesDir.resolve(classPath + ".class");
+                Files.createDirectories(classFile.getParent());
+                Files.write(classFile, bytecode);
+                log.debug("Wrote class file: {}", classFile);
+            }
+
+            // Write .java source file
+            if (sourceText != null && !sourceText.isBlank()) {
+                Path sourceFile = sourcesDir.resolve(classPath + ".java");
+                Files.createDirectories(sourceFile.getParent());
+                Files.writeString(sourceFile, sourceText);
+                log.debug("Wrote source file: {}", sourceFile);
+            }
+        } catch (IOException e) {
+            log.warn("Failed to write class files to disk: {}", e.getMessage());
+            // Don't fail the operation - SQLite storage is the primary persistence
         }
     }
 
     @Override
     public void deleteClass(String className) {
+        // Delete from SQLite
         try (PreparedStatement stmt = connection.prepareStatement(
                 "DELETE FROM class_state WHERE session_id = ? AND class_name = ?")) {
             stmt.setLong(1, sessionId);
             stmt.setString(2, className);
             stmt.executeUpdate();
         } catch (SQLException e) {
-            throw new RuntimeException("Failed to delete class", e);
+            throw new RuntimeException("Failed to delete class from database", e);
+        }
+
+        // Also delete files from disk
+        try {
+            String classPath = className.replace('.', '/');
+
+            Path classFile = classesDir.resolve(classPath + ".class");
+            Files.deleteIfExists(classFile);
+
+            Path sourceFile = sourcesDir.resolve(classPath + ".java");
+            Files.deleteIfExists(sourceFile);
+
+            log.debug("Deleted class files for: {}", className);
+        } catch (IOException e) {
+            log.warn("Failed to delete class files from disk: {}", e.getMessage());
         }
     }
 
@@ -488,6 +633,111 @@ public class SQLiteSessionStore implements SessionStore {
             }
         } catch (SQLException e) {
             throw new RuntimeException("Failed to get usage", e);
+        }
+    }
+
+    // --- Checkpoint Management ---
+
+    @Override
+    public void createCheckpoint(String summary, long afterMessageId) {
+        try (PreparedStatement stmt = connection.prepareStatement(
+                "INSERT INTO checkpoint (session_id, after_message_id, summary, created_at) VALUES (?, ?, ?, ?)")) {
+            stmt.setLong(1, sessionId);
+            stmt.setLong(2, afterMessageId);
+            stmt.setString(3, summary);
+            stmt.setString(4, Instant.now().toString());
+            stmt.executeUpdate();
+            log.info("Created checkpoint after message {} for session {}", afterMessageId, sessionId);
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to create checkpoint", e);
+        }
+    }
+
+    @Override
+    public Checkpoint getLatestCheckpoint() {
+        try (PreparedStatement stmt = connection.prepareStatement(
+                "SELECT * FROM checkpoint WHERE session_id = ? ORDER BY id DESC LIMIT 1")) {
+            stmt.setLong(1, sessionId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return new Checkpoint(
+                        rs.getLong("id"),
+                        rs.getLong("session_id"),
+                        rs.getLong("after_message_id"),
+                        rs.getString("summary"),
+                        Instant.parse(rs.getString("created_at"))
+                    );
+                }
+                return null;
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to get latest checkpoint", e);
+        }
+    }
+
+    @Override
+    public List<Message> loadMessagesAfterCheckpoint() {
+        Checkpoint checkpoint = getLatestCheckpoint();
+        if (checkpoint == null) {
+            return loadMessages();
+        }
+
+        List<Message> messages = new ArrayList<>();
+        try (PreparedStatement stmt = connection.prepareStatement(
+                "SELECT id, role FROM message WHERE session_id = ? AND id > ? ORDER BY id ASC")) {
+            stmt.setLong(1, sessionId);
+            stmt.setLong(2, checkpoint.afterMessageId());
+
+            List<Long> messageIds = new ArrayList<>();
+            List<Role> roles = new ArrayList<>();
+
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    messageIds.add(rs.getLong("id"));
+                    roles.add(Role.valueOf(rs.getString("role")));
+                }
+            }
+
+            for (int i = 0; i < messageIds.size(); i++) {
+                List<ContentBlock> blocks = loadContentBlocks(messageIds.get(i));
+                messages.add(new Message(roles.get(i), blocks));
+            }
+
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to load messages after checkpoint", e);
+        }
+
+        return messages;
+    }
+
+    @Override
+    public long getLastMessageId() {
+        try (PreparedStatement stmt = connection.prepareStatement(
+                "SELECT MAX(id) as max_id FROM message WHERE session_id = ?")) {
+            stmt.setLong(1, sessionId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getLong("max_id");
+                }
+                return 0;
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to get last message id", e);
+        }
+    }
+
+    @Override
+    public int getMessageCountSince(long afterMessageId) {
+        try (PreparedStatement stmt = connection.prepareStatement(
+                "SELECT COUNT(*) FROM message WHERE session_id = ? AND id > ?")) {
+            stmt.setLong(1, sessionId);
+            stmt.setLong(2, afterMessageId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to get message count since", e);
         }
     }
 
