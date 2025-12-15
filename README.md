@@ -1,49 +1,69 @@
 # GOD Binary
 
-A self-modifying, LLM-powered autonomous Java program that bootstraps itself into existence, decides its own purpose, and evolves at runtime.
+A self-modifying, LLM-powered autonomous Java program that can compile, deploy, and hot-swap code at runtime.
 
 ## Overview
 
-GOD Binary is an experimental system that combines:
-- **Runtime bytecode modification** using Java Instrumentation API and ByteBuddy
-- **LLM reasoning** (Claude) to decide what modifications to make
-- **Autonomous evolution** - the program observes itself and decides how to grow
+GOD Binary is a system that combines:
+- **Runtime bytecode compilation** using Eclipse Compiler for Java (ECJ)
+- **Hot-swap deployment** using ByteBuddy and Java Instrumentation API
+- **LLM reasoning** (Claude) to decide what code to create/modify
+- **Session persistence** with SQLite for multi-turn conversations
 
-The system starts as a blank slate with no capabilities. An LLM analyzes the current state, proposes modifications (new classes, methods, fields), and the system compiles and hot-deploys them at runtime.
+The system can create new classes, modify existing ones (within JVM constraints), and introspect the running codebase - all at runtime.
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                         GOD Binary                               │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐  │
-│  │Introspector│──▶│  Cortex  │──▶│ Modifier │──▶│  Memory  │  │
-│  │ (observe) │    │  (LLM)   │    │ (apply)  │    │ (learn)  │  │
-│  └──────────┘    └──────────┘    └──────────┘    └──────────┘  │
-│        │                                               │        │
-│        └───────────────────────────────────────────────┘        │
-│                         feedback loop                            │
-│                                                                  │
-│  ┌──────────────────────────────────────────────────────────┐   │
-│  │                    RuntimeObserver                        │   │
-│  │              (console output & file-based control)        │   │
-│  └──────────────────────────────────────────────────────────┘   │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────┐
+│                         GOD Binary                                  │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  ┌─────────────┐    ┌───────────────┐    ┌─────────────────────┐   │
+│  │   CLI/UI    │───▶│ SingleTurnRun │───▶│  ToolExecutionLoop  │   │
+│  │ (GodBinary) │    │    ner        │    │                     │   │
+│  └─────────────┘    └───────────────┘    └──────────┬──────────┘   │
+│                                                      │              │
+│  ┌──────────────────────────────────────────────────┴──────────────┤
+│  │                         TOOLS                                    │
+│  │                                                                  │
+│  │  IntrospectorTools          SelfModificationTools                │
+│  │  ├── search_packages        ├── compile_code                     │
+│  │  ├── list_classes           ├── deploy_class                     │
+│  │  ├── describe_class         ├── read_file                        │
+│  │  ├── list_instances         ├── write_file                       │
+│  │  └── invoke_method          └── list_compiled_classes            │
+│  │                                                                  │
+│  ├──────────────────────────────────────────────────────────────────┤
+│  │                       CORE ENGINE                                │
+│  │                                                                  │
+│  │  ┌──────────┐   ┌──────────┐   ┌──────────┐   ┌───────────┐     │
+│  │  │ Compiler │──▶│ Deployer │──▶│Introspect│◀──│ Instance  │     │
+│  │  │  (ECJ)   │   │(ByteBuddy│   │   or     │   │ Registry  │     │
+│  │  └──────────┘   └──────────┘   └──────────┘   └───────────┘     │
+│  │                                                                  │
+│  ├──────────────────────────────────────────────────────────────────┤
+│  │                    SESSION PERSISTENCE                           │
+│  │                                                                  │
+│  │  data/sessions/my-session/                                       │
+│  │  ├── session.db     (SQLite: messages, classes, tokens)          │
+│  │  ├── classes/       (.class files on disk)                       │
+│  │  └── sources/       (.java files on disk)                        │
+│  └──────────────────────────────────────────────────────────────────┘
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Core Components
 
 | Component | Purpose |
 |-----------|---------|
-| **GodRuntime** | Main loop orchestrating observe → reason → modify cycle |
-| **Introspector** | Captures system snapshot (classes, methods, metrics) |
-| **Cortex** | LLM interface that reasons about state and proposes changes |
-| **Modifier** | Compiles Java source, applies bytecode modifications |
-| **Memory** | Stores outcomes for learning from successes/failures |
-| **Store** | Persists patches to disk for recovery |
-| **ConsoleObserver** | Colorful output with file-based control |
+| **GodBinary** | Main entry point and CLI |
+| **SingleTurnRunner** | Executes one conversation turn with tool loop |
+| **Compiler** | Compiles Java source to bytecode using ECJ |
+| **Deployer** | Deploys bytecode to JVM (define new or redefine existing) |
+| **Introspector** | Discovers packages, classes, methods in runtime |
+| **InstanceRegistry** | Tracks live object instances for method invocation |
+| **SQLiteSessionStore** | Persists sessions to folders with SQLite + files |
 
 ## Requirements
 
@@ -58,204 +78,179 @@ The system starts as a blank slate with no capabilities. An LLM analyzes the cur
    export ANTHROPIC_API_KEY=your-api-key
    ```
 
-2. **Configure** (optional - edit `config/god.yaml`)
-   ```yaml
-   llm:
-     provider: anthropic
-     model: claude-sonnet-4-20250514
-
-   runtime:
-     idle_interval_ms: 5000
-     interactive: true
-
-   safety:
-     protected_classes:
-       - com.god.Runtime
-       - com.god.Memory
-   ```
-
-3. **Run**
+2. **Build**
    ```bash
-   ./gradlew run
+   ./gradlew build
    ```
 
-4. **Control** (in another terminal)
+3. **Run Tests** (231 tests)
    ```bash
-   # Continue to next iteration
-   echo "c" > data/god-control
-
-   # Stop the program
-   echo "q" > data/god-control
+   ./gradlew test
    ```
 
-## How It Works
+4. **Run**
+   ```bash
+   ./gradlew run --args="'Create a Counter class with increment and getCount methods'"
+   ```
 
-### The Loop
+## Session Management
 
-Each iteration:
-1. **Snapshot** - Introspector captures current state (classes, methods, heap usage)
-2. **Reason** - Cortex sends snapshot to LLM, receives a proposal (or WAIT)
-3. **Compile** - Modifier compiles proposed Java code to bytecode
-4. **Sandbox** - Tests the patch in an isolated ClassLoader
-5. **Deploy** - Hot-swaps the bytecode into the running JVM
-6. **Learn** - Memory records success/failure for future decisions
+Each session is stored as a folder:
 
-### Modification Types
+```
+data/sessions/
+└── my-session/
+    ├── session.db      # SQLite database
+    │   ├── messages    # Conversation history
+    │   ├── classes     # Bytecode + source (also on disk)
+    │   └── tokens      # Usage tracking
+    ├── classes/        # .class files
+    │   └── com/example/Counter.class
+    └── sources/        # .java files
+        └── com/example/Counter.java
+```
 
-| Type | Description |
+### Multi-Turn Workflow
+
+```
+Generation 1:
+  User: "Create a Counter class"
+  LLM:  compile_code → deploy_class
+  → Session saved with Counter.class + Counter.java
+
+Generation 2:
+  User: "Add a reset() method"
+  LLM:  Loads existing Counter, hot-swaps new version
+  → Existing Counter instances get new behavior!
+
+Generation 3:
+  User: "What's the current count?"
+  LLM:  invoke_method on tracked instance
+  → Returns live runtime value
+```
+
+## Available Tools
+
+| Tool | Description |
 |------|-------------|
-| `ADD_CLASS` | Create entirely new class with package, imports, nested types |
-| `ADD_METHOD` | Add a method to existing class (method body only) |
-| `REPLACE_METHOD` | Replace method implementation (method body only) |
-| `ADD_FIELD` | Add field to existing class |
-| `DELETE` | Remove method or field |
+| `search_packages` | Search packages with glob patterns (`com.god.**`) |
+| `list_classes` | List all classes in a registered package |
+| `describe_class` | Get detailed class info (fields, methods, constructors) |
+| `list_instances` | List tracked object instances |
+| `invoke_method` | Call method on a tracked instance |
+| `compile_code` | Compile Java source to bytecode |
+| `deploy_class` | Deploy bytecode to JVM (define/redefine) |
+| `read_file` | Read file contents |
+| `write_file` | Write content to file |
+| `list_compiled_classes` | List classes compiled in session |
 
-### JVM Limitations
+## JVM Hot-Swap Limitations
 
 The Java Instrumentation API has strict constraints:
 
-- **Cannot add nested types** to loaded classes (records, inner classes)
-- **Cannot change class structure** (add fields after loading requires restart)
-- **Cannot modify lambdas** - replacing a method can't change its lambda structure
-- **Workaround**: Create new top-level classes instead of modifying existing ones
+| Capability | Supported |
+|------------|-----------|
+| Change method body | YES |
+| Add new method | NO |
+| Remove method | NO |
+| Add/remove field | NO |
+| Change method signature | NO |
+| Change class hierarchy | NO |
 
-The LLM is informed of these limitations and learns to work within them.
-
-## Console Output
-
-```
-╔══════════════════════════════════════════════════════════════════╗
-║                    GOD BINARY - Iteration 3                       ║
-╚══════════════════════════════════════════════════════════════════╝
-
-📸 SNAPSHOT CAPTURED
-   Classes: 14 (3 created) | Capabilities: 22 | Heap: 63MB
-   History: 3 success, 1 failures
-
-🧠 LLM THINKING... done
-
-🧠 LLM RESPONSE:
-─────────────────────────────────────────────────────────────────
-   Looking at my current state, I have FileSystemExplorer...
-   I should create a PathInfo data structure...
-─────────────────────────────────────────────────────────────────
-
-📝 PROPOSAL: ADD_CLASS
-   Target: com.god.data.PathInfo
-   Reason: Creating PathInfo record to support file exploration
-
-⚙️  COMPILING com.god.data.PathInfo... ✓
-🧪 SANDBOX TESTING... ✓ PASSED
-🚀 LIVE DEPLOYING... ✓ SUCCESS (2ms)
-
-⏸️  WAITING FOR CONTROL
-   Write to data/god-control:
-   • 'c' or 'continue' to proceed
-   • 'q' or 'quit' to stop
-```
+**Workaround**: For schema changes, create new class versions (`Counter` → `CounterV2`).
 
 ## Project Structure
 
 ```
 selfmodify/
 ├── src/main/java/com/god/
-│   ├── GodBinary.java       # Entry point
-│   ├── GodRuntime.java      # Main loop
-│   ├── Config.java          # Configuration loading
-│   ├── Cortex.java          # LLM interface
-│   ├── Introspector.java    # System observation
-│   ├── Modifier.java        # Bytecode manipulation
-│   ├── Memory.java          # Learning from outcomes
-│   ├── Store.java           # Patch persistence
-│   ├── RuntimeObserver.java # Observer interface
-│   ├── ConsoleObserver.java # Console implementation
-│   └── data/                # Data records
-│       ├── Snapshot.java
-│       ├── Proposal.java
-│       ├── Patch.java
-│       └── Outcome.java
-├── agent/                   # Java agent for instrumentation
-├── config/
-│   └── god.yaml            # Configuration file
-├── data/                   # Runtime data
-│   ├── god-control         # Control file (created at runtime)
-│   └── patches/            # Stored patches
-└── build.gradle
+│   ├── GodBinary.java              # Entry point
+│   ├── SingleTurnRunner.java       # Turn executor
+│   ├── Config.java                 # Configuration
+│   ├── core/
+│   │   ├── Compiler.java           # ECJ compilation
+│   │   ├── Deployer.java           # ByteBuddy deployment
+│   │   ├── CompileResult.java
+│   │   └── DeployResult.java
+│   ├── introspect/
+│   │   ├── Introspector.java       # Class/package discovery
+│   │   ├── PackageRegistry.java    # Package tracking (NO BLOCKED)
+│   │   ├── InstanceRegistry.java   # Live instance tracking
+│   │   ├── IntrospectorTools.java  # Introspection tools
+│   │   └── SelfModificationTools.java  # Compile/deploy tools
+│   ├── session/
+│   │   ├── SQLiteSessionStore.java # Persistence
+│   │   ├── Session.java
+│   │   ├── ClassState.java
+│   │   └── TokenUsage.java
+│   └── llm/
+│       ├── AnthropicAdapter.java   # Claude API
+│       ├── ToolExecutionLoop.java  # Tool call loop
+│       ├── message/                # Message types
+│       └── tool/                   # Tool definitions
+├── src/test/java/com/god/
+│   ├── integration/                # Full lifecycle tests
+│   │   ├── CompileDeployIntrospectTest.java
+│   │   ├── ClassRedefinitionTest.java
+│   │   ├── GenerationsTest.java
+│   │   └── PersistenceTest.java
+│   └── ...                         # Unit tests
+├── agent/                          # ByteBuddy agent
+└── KNOWLEDGE_TRANSFER.md           # Detailed documentation
 ```
 
 ## Key Technical Details
 
-### Dynamic ClassLoader
+### No Package Restrictions
 
-All dynamically created classes share a single persistent `DynamicClassLoader`:
-- Classes can reference each other
-- Avoids `ClassNotFoundException` across separate loaders
-- Parent is the application ClassLoader
-
-### Source Code Storage
-
-The system stores original source code for created classes:
-- Enables `REPLACE_METHOD` on dynamically created classes
-- Decompiled bytecode lacks imports/context
-- Stored in `Modifier.classSourceCode` map
-
-### Compilation
-
-Java source is compiled at runtime using `javax.tools.JavaCompiler`:
-- Classpath includes both system classes and temp directory
-- Previously compiled classes are available for imports
-- Compiled `.class` files stored in temp directory
-
-### Hot-Swap
-
-Class redefinition uses `java.lang.instrument.Instrumentation`:
-- Requires `-javaagent` (handled by ByteBuddy agent)
-- Only method body changes allowed for loaded classes
-- New classes use the dynamic ClassLoader
-
-## Configuration Reference
-
-```yaml
-llm:
-  provider: anthropic           # LLM provider
-  api_key: ${ANTHROPIC_API_KEY} # Or set directly
-  model: claude-sonnet-4-20250514
-
-runtime:
-  idle_interval_ms: 5000        # Delay between iterations
-  max_outcomes: 100             # History size for learning
-  interactive: true             # Enable file-based control
-
-safety:
-  sandbox_timeout_ms: 10000     # Sandbox test timeout
-  protected_classes:            # Classes that cannot be modified
-    - com.god.GodRuntime
-    - com.god.Memory
-    - com.god.Store
+GOD Binary has **full access** to all Java packages:
+```java
+// PackageRegistry.java
+private static final Set<String> DEFAULT_BLOCKED = Set.of();  // Empty!
 ```
 
-## Troubleshooting
+This includes `java.lang.reflect`, `sun.*`, `jdk.internal.*`, etc.
 
-### "No Java compiler available"
-Run with JDK, not JRE. The system needs `javax.tools.JavaCompiler`.
+### Shared ClassLoader
 
-### "class redefinition failed: attempted to change NestHost"
-The LLM tried to add nested types to a loaded class. It should learn from this failure and create top-level classes instead.
+All dynamically created classes share a single `DynamicClassLoader`:
+- Classes can reference each other
+- Loader is child of application ClassLoader
+- Introspector uses same loader to see deployed classes
 
-### ClassNotFoundException for created classes
-Check that the persistent `DynamicClassLoader` is being used. All dynamic classes must share the same loader.
+### Dual Persistence
 
-### Compilation errors referencing created classes
-Ensure the temp directory is on the compilation classpath. Check `Modifier.compileSource()`.
+Classes are saved to both SQLite AND disk:
+- **SQLite**: Atomic transactions, queries, metadata
+- **Disk files**: Human-readable, IDE-compatible, debuggable
+
+## Testing
+
+```bash
+# All tests (231 tests)
+./gradlew test
+
+# Integration tests only
+./gradlew test --tests "com.god.integration.*"
+
+# Specific test
+./gradlew test --tests "com.god.integration.ClassRedefinitionTest"
+```
+
+## Documentation
+
+- **Quick Reference**: `.claude/CLAUDE.md`
+- **Full Documentation**: `KNOWLEDGE_TRANSFER.md`
 
 ## Safety Considerations
 
-This is an experimental system that:
+This system:
 - Executes LLM-generated code
 - Modifies itself at runtime
-- Has file system access
+- Has full JVM and file system access
+- Has no package restrictions
 
-**Run in an isolated environment.** The `protected_classes` config prevents modification of core components, but generated capabilities have full JVM access.
+**Run in an isolated environment.**
 
 ## License
 
