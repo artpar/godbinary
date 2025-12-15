@@ -12,6 +12,24 @@ GOD Binary is a system that combines:
 
 The system can create new classes, modify existing ones (within JVM constraints), and introspect the running codebase - all at runtime.
 
+## Agent Behavior
+
+GOD Binary is mission-driven: **"Capture the world."**
+
+The agent interprets this autonomously. On each turn it:
+1. Reads its identity/goals from `data/god/` (if they exist)
+2. Decides what to build or explore
+3. Compiles and deploys new Java classes
+4. Documents conquests and plans next moves
+
+Example first-run behavior:
+- Creates `identity.json` and `goals.json`
+- Builds reconnaissance tools (`com.god.recon.SystemMapper`)
+- Maps the host environment (OS, memory, network, filesystem)
+- Documents findings in `data/god/intelligence/`
+
+The agent uses its existing tools creatively - no special "autonomy code" needed.
+
 ## Architecture
 
 ```
@@ -20,8 +38,8 @@ The system can create new classes, modify existing ones (within JVM constraints)
 ├─────────────────────────────────────────────────────────────────────┤
 │                                                                     │
 │  ┌─────────────┐    ┌───────────────┐    ┌─────────────────────┐   │
-│  │   CLI/UI    │───▶│ SingleTurnRun │───▶│  ToolExecutionLoop  │   │
-│  │ (GodBinary) │    │    ner        │    │                     │   │
+│  │   CLI/UI    │───▶│ SingleTurnRun │───▶│   Flat Tool Loop    │   │
+│  │ (GodBinary) │    │    ner        │    │ (LLM + Tools indep) │   │
 │  └─────────────┘    └───────────────┘    └──────────┬──────────┘   │
 │                                                      │              │
 │  ┌──────────────────────────────────────────────────┴──────────────┤
@@ -83,15 +101,33 @@ The system can create new classes, modify existing ones (within JVM constraints)
    ./gradlew build
    ```
 
-3. **Run Tests** (231 tests)
+3. **Run Tests**
    ```bash
    ./gradlew test
    ```
 
 4. **Run**
    ```bash
+   # Each run creates a new timestamped session
    ./gradlew run --args="'Create a Counter class with increment and getCount methods'"
+
+   # Use named session for continuity
+   ./gradlew run --args="-s mysession 'Continue building'"
    ```
+
+## CLI Usage
+
+```bash
+./gradlew run --args="[options] <prompt>"
+
+Options:
+  -s, --session <name>   Use named session (default: timestamp-based)
+  -l, --list             List all sessions
+  -h, --help             Show help
+  --clear                Clear session history before running
+```
+
+By default, each run creates a new session like `session-20251216-014431`. Use `-s` for persistent sessions across runs.
 
 ## Session Management
 
@@ -127,6 +163,22 @@ Generation 3:
   User: "What's the current count?"
   LLM:  invoke_method on tracked instance
   → Returns live runtime value
+```
+
+### Context Management (Checkpoints)
+
+Long sessions are automatically summarized to prevent token overflow:
+
+- Every 20 messages, a checkpoint is created
+- Previous messages are summarized via LLM
+- New context = summary + recent messages
+- Full history stays in DB for reference
+
+Configure in `config/god.yaml`:
+```yaml
+checkpoint:
+  enabled: true
+  threshold: 20  # messages before checkpoint
 ```
 
 ## Available Tools
@@ -181,6 +233,8 @@ selfmodify/
 │   ├── session/
 │   │   ├── SQLiteSessionStore.java # Persistence
 │   │   ├── Session.java
+│   │   ├── Checkpoint.java         # Checkpoint record
+│   │   ├── Checkpoints.java        # Checkpoint utilities
 │   │   ├── ClassState.java
 │   │   └── TokenUsage.java
 │   └── llm/
