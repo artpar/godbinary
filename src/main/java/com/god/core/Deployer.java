@@ -215,6 +215,14 @@ public class Deployer {
         return deployedClasses.size();
     }
 
+    /**
+     * Get the classloader used for dynamically deployed classes.
+     * This classloader must be used to access deployed classes via Class.forName().
+     */
+    public ClassLoader getClassLoader() {
+        return dynamicLoader;
+    }
+
     private Class<?> findClass(String className) {
         // First check deployed classes
         Class<?> clazz = deployedClasses.get(className);

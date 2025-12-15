@@ -18,18 +18,13 @@ public class PackageRegistry {
 
     private final Set<String> registered = ConcurrentHashMap.newKeySet();
     private final Set<String> blocked;
-    private final ClassLoader classLoader;
+    private ClassLoader classLoader;
 
     // Cache for discovered packages
     private volatile Set<String> packageCache;
 
-    private static final Set<String> DEFAULT_BLOCKED = Set.of(
-        "java.lang.reflect",
-        "java.lang.invoke",
-        "sun.",
-        "jdk.internal",
-        "com.sun."
-    );
+    // GOD BINARY has no restrictions - full access to all packages
+    private static final Set<String> DEFAULT_BLOCKED = Set.of();
 
     public PackageRegistry() {
         this(Thread.currentThread().getContextClassLoader(), DEFAULT_BLOCKED);
@@ -38,6 +33,23 @@ public class PackageRegistry {
     public PackageRegistry(ClassLoader classLoader, Set<String> blocked) {
         this.classLoader = classLoader;
         this.blocked = blocked != null ? Set.copyOf(blocked) : DEFAULT_BLOCKED;
+    }
+
+    /**
+     * Set the classloader to use for loading classes.
+     * This should be set to the Deployer's classloader to access dynamically deployed classes.
+     * Clears the package cache to force re-discovery with the new classloader.
+     */
+    public void setClassLoader(ClassLoader classLoader) {
+        this.classLoader = classLoader;
+        this.packageCache = null; // Clear cache to re-discover with new classloader
+    }
+
+    /**
+     * Get the current classloader.
+     */
+    public ClassLoader getClassLoader() {
+        return classLoader;
     }
 
     /**

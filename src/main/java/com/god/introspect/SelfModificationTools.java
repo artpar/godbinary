@@ -24,12 +24,18 @@ public class SelfModificationTools {
     private final Compiler compiler;
     private final Deployer deployer;
     private final Path workingDir;
+    private final Introspector introspector;
     private final Set<String> compiledClasses = new HashSet<>();
 
     public SelfModificationTools(Compiler compiler, Deployer deployer, Path workingDir) {
+        this(compiler, deployer, workingDir, null);
+    }
+
+    public SelfModificationTools(Compiler compiler, Deployer deployer, Path workingDir, Introspector introspector) {
         this.compiler = compiler;
         this.deployer = deployer;
         this.workingDir = workingDir;
+        this.introspector = introspector;
     }
 
     /**
@@ -154,23 +160,31 @@ public class SelfModificationTools {
 
             byte[] bytecode = compiler.readBytecode(className);
 
-            // Try to find if class already exists
+            // Try to find if class already exists - check both system classloader AND deployer
+            boolean alreadyDeployed = deployer.isDeployed(className);
             Class<?> existing = null;
-            try {
-                existing = Class.forName(className);
-            } catch (ClassNotFoundException ignored) {}
+            if (!alreadyDeployed) {
+                try {
+                    existing = Class.forName(className);
+                } catch (ClassNotFoundException ignored) {}
+            }
 
             DeployResult result;
-            if (existing != null) {
+            if (alreadyDeployed || existing != null) {
                 result = deployer.redefineClass(className, bytecode);
             } else {
                 result = deployer.defineClass(className, bytecode);
             }
 
             if (result.success()) {
+                // Register deployed class with introspector so it appears in listings and is accessible
+                if (introspector != null && result.loadedClass() != null) {
+                    introspector.registerDeployedClass(result.loadedClass());
+                }
+                String action = (alreadyDeployed || existing != null) ? "redefined" : "defined";
                 return ToolResult.success(use.id(),
                     "{\"success\":true,\"class_name\":\"" + className +
-                    "\",\"action\":\"" + (existing != null ? "redefined" : "defined") + "\"}");
+                    "\",\"action\":\"" + action + "\"}");
             } else {
                 return ToolResult.success(use.id(),
                     "{\"success\":false,\"error\":\"" + escapeJson(result.error()) + "\"}");

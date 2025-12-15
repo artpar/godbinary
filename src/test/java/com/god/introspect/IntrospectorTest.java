@@ -60,11 +60,11 @@ class IntrospectorTest {
         }
 
         @Test
-        @DisplayName("Blocked packages cannot be registered")
-        void blockedPackages() {
-            assertFalse(introspector.registerPackage("java.lang.reflect"));
-            assertFalse(introspector.registerPackage("sun.misc"));
-            assertFalse(introspector.registerPackage("jdk.internal.misc"));
+        @DisplayName("All packages can be registered (GOD BINARY has no restrictions)")
+        void allPackagesAllowed() {
+            // GOD BINARY has no blocked packages - full access to all
+            assertTrue(introspector.registerPackage("java.lang.reflect"));
+            assertTrue(introspector.getRegisteredPackages().contains("java.lang.reflect"));
         }
     }
 
@@ -302,10 +302,11 @@ class IntrospectorTest {
         }
 
         @Test
-        @DisplayName("Cannot access blocked package")
-        void cannotAccessBlocked() {
+        @DisplayName("Can access all packages (GOD BINARY has no restrictions)")
+        void canAccessAllPackages() {
+            // GOD BINARY has no blocked packages - full access
             registry.register("java.lang.reflect");
-            assertFalse(registry.canAccess("java.lang.reflect.Method"));
+            assertTrue(registry.canAccess("java.lang.reflect.Method"));
         }
 
         @Test

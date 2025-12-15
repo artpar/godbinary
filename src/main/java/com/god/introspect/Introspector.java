@@ -2,6 +2,8 @@ package com.god.introspect;
 
 import java.lang.reflect.*;
 import java.util.*;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Main introspection service combining package and instance management.
@@ -11,6 +13,8 @@ public class Introspector {
 
     private final PackageRegistry packages;
     private final InstanceRegistry instances;
+    private final Map<String, Class<?>> deployedClasses = new HashMap<>();
+    private ClassLoader classLoader;
 
     public Introspector() {
         this(new PackageRegistry(), new InstanceRegistry());
@@ -19,6 +23,38 @@ public class Introspector {
     public Introspector(PackageRegistry packages, InstanceRegistry instances) {
         this.packages = packages;
         this.instances = instances;
+        this.classLoader = getClass().getClassLoader();
+    }
+
+    /**
+     * Set the classloader to use for loading classes.
+     * This should be set to the Deployer's classloader to access dynamically deployed classes.
+     */
+    public void setClassLoader(ClassLoader classLoader) {
+        this.classLoader = classLoader;
+        this.packages.setClassLoader(classLoader);
+    }
+
+    /**
+     * Get the current classloader.
+     */
+    public ClassLoader getClassLoader() {
+        return classLoader;
+    }
+
+    /**
+     * Register a dynamically deployed class so it appears in class listings.
+     * This should be called after deploying a class via the Deployer.
+     */
+    public void registerDeployedClass(Class<?> clazz) {
+        deployedClasses.put(clazz.getName(), clazz);
+    }
+
+    /**
+     * Get all registered deployed classes.
+     */
+    public Map<String, Class<?>> getDeployedClasses() {
+        return Collections.unmodifiableMap(deployedClasses);
     }
 
     // ==================== Package Management ====================
@@ -55,10 +91,33 @@ public class Introspector {
 
     /**
      * List classes in a registered package.
+     * Includes both classes from the classpath and dynamically deployed classes.
      */
     public List<ClassInfo> listClasses(String packageName) {
-        List<Class<?>> classes = packages.getClassesInPackage(packageName);
-        return classes.stream()
+        // Get classes from classpath scanning
+        List<Class<?>> classpathClasses = packages.getClassesInPackage(packageName);
+
+        // Get deployed classes in this package
+        List<Class<?>> deployedInPackage = deployedClasses.values().stream()
+            .filter(clazz -> clazz.getPackageName().equals(packageName))
+            .toList();
+
+        // Merge and deduplicate by class name
+        Set<String> seen = new HashSet<>();
+        List<Class<?>> allClasses = new ArrayList<>();
+
+        for (Class<?> clazz : classpathClasses) {
+            if (seen.add(clazz.getName())) {
+                allClasses.add(clazz);
+            }
+        }
+        for (Class<?> clazz : deployedInPackage) {
+            if (seen.add(clazz.getName())) {
+                allClasses.add(clazz);
+            }
+        }
+
+        return allClasses.stream()
             .map(this::buildClassInfo)
             .sorted(Comparator.comparing(ClassInfo::name))
             .toList();
@@ -73,7 +132,7 @@ public class Introspector {
         }
 
         try {
-            Class<?> clazz = Class.forName(className);
+            Class<?> clazz = Class.forName(className, true, classLoader);
             return buildClassInfo(clazz);
         } catch (ClassNotFoundException e) {
             throw new IllegalArgumentException("Class not found: " + className, e);
@@ -156,7 +215,7 @@ public class Introspector {
         }
 
         try {
-            Class<?> clazz = Class.forName(className);
+            Class<?> clazz = Class.forName(className, true, classLoader);
             Object instance = instantiate(clazz, args);
             return instances.register(instance);
         } catch (ClassNotFoundException e) {
@@ -232,7 +291,7 @@ public class Introspector {
         }
 
         try {
-            Class<?> clazz = Class.forName(className);
+            Class<?> clazz = Class.forName(className, true, classLoader);
             return invoke(null, clazz, methodName, args);
         } catch (ClassNotFoundException e) {
             throw new IllegalArgumentException("Class not found: " + className, e);
