@@ -16,3 +16,4 @@ config/god.yaml
 
 # OS
 .DS_Store
+.claude/
