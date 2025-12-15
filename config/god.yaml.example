@@ -1,0 +1,19 @@
+# GOD Binary Configuration
+# Copy this file to god.yaml and add your API key
+
+llm:
+  provider: anthropic
+  api_key: ${ANTHROPIC_API_KEY}  # Or paste your key here
+  model: claude-sonnet-4-20250514
+
+runtime:
+  idle_interval_ms: 5000
+  max_outcomes: 100
+  interactive: true
+
+safety:
+  sandbox_timeout_ms: 10000
+  protected_classes:
+    - com.god.GodRuntime
+    - com.god.Memory
+    - com.god.Store
