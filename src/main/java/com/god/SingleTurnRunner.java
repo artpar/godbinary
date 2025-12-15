@@ -146,41 +146,73 @@ public class SingleTurnRunner implements AutoCloseable {
         history.add(userMsg);
         session.appendMessage(userMsg);
 
-        // Build request
-        ChatRequest.Builder requestBuilder = ChatRequest.builder()
-            .model(config.llm().model())
-            .maxTokens(config.llm().maxTokens())
-            .systemPrompt(SYSTEM_PROMPT)
-            .messages(history)
-            .stream(config.llm().isStreaming());
-
-        if (config.llm().temperature() != null) {
-            requestBuilder.temperature(config.llm().temperature());
-        }
-
-        if (config.llm().thinkingEnabled()) {
-            requestBuilder.enableThinking(config.llm().thinkingBudget());
-        }
-
-        ChatRequest request = requestBuilder.build();
-
         // Create stream handler for live output
         StreamHandler handler = createStreamHandler();
 
-        // Execute with tools - agent loop runs internally until end_turn
-        ChatResponse response = llm.chatStreamWithTools(request, tools, handler);
+        // Flat orchestration: LLM calls and tool execution are independent
+        int iterations = 0;
+        int totalInputTokens = 0;
+        int totalOutputTokens = 0;
+
+        while (iterations < config.llm().toolLimit()) {
+            iterations++;
+
+            // Build request with current history and tools
+            ChatRequest.Builder requestBuilder = ChatRequest.builder()
+                .model(config.llm().model())
+                .maxTokens(config.llm().maxTokens())
+                .systemPrompt(SYSTEM_PROMPT)
+                .messages(history)
+                .tools(tools.getDefinitions())
+                .stream(config.llm().isStreaming());
+
+            if (config.llm().temperature() != null) {
+                requestBuilder.temperature(config.llm().temperature());
+            }
+
+            if (config.llm().thinkingEnabled()) {
+                requestBuilder.enableThinking(config.llm().thinkingBudget());
+            }
+
+            // LLM call (independent concern)
+            ChatResponse response = llm.chatStream(requestBuilder.build(), handler);
+
+            // Track token usage
+            if (response.usage() != null) {
+                totalInputTokens += response.usage().inputTokens();
+                totalOutputTokens += response.usage().outputTokens();
+            }
+
+            // Persist assistant message immediately
+            Message assistantMsg = new Message(Role.ASSISTANT, response.content());
+            history.add(assistantMsg);
+            session.appendMessage(assistantMsg);
+
+            // Done if no tool calls
+            if (!response.hasToolCalls()) {
+                log.debug("No tool calls, ending loop after {} iterations", iterations);
+                break;
+            }
+
+            // Tool execution (independent concern)
+            List<ContentBlock> toolResults = executeTools(response);
+
+            // Persist tool results immediately
+            Message toolResultMsg = new Message(Role.USER, toolResults);
+            history.add(toolResultMsg);
+            session.appendMessage(toolResultMsg);
+        }
+
+        if (iterations >= config.llm().toolLimit()) {
+            log.warn("Reached max tool iterations ({})", config.llm().toolLimit());
+        }
 
         System.out.println(); // End line after response
 
-        // Persist assistant response
-        Message assistantMsg = new Message(Role.ASSISTANT, response.content());
-        session.appendMessage(assistantMsg);
-
-        // Record token usage
-        if (response.usage() != null) {
-            session.recordUsage(response.usage().inputTokens(), response.usage().outputTokens());
-            log.info("Tokens used: in={}, out={}",
-                response.usage().inputTokens(), response.usage().outputTokens());
+        // Record total token usage
+        if (totalInputTokens > 0 || totalOutputTokens > 0) {
+            session.recordUsage(totalInputTokens, totalOutputTokens);
+            log.info("Tokens used: in={}, out={}", totalInputTokens, totalOutputTokens);
         }
 
         // Check if checkpoint is needed
@@ -192,6 +224,29 @@ public class SingleTurnRunner implements AutoCloseable {
                 createCheckpoint();
             }
         }
+    }
+
+    /**
+     * Execute all tool calls from a response and return results.
+     */
+    private List<ContentBlock> executeTools(ChatResponse response) {
+        List<ContentBlock> results = new ArrayList<>();
+
+        for (ContentBlock.ToolUse toolUse : response.getToolUses()) {
+            com.god.llm.tool.ToolUse tu = new com.god.llm.tool.ToolUse(
+                toolUse.id(), toolUse.name(), toolUse.input());
+            com.god.llm.tool.ToolResult result = tools.execute(tu);
+
+            results.add(new ContentBlock.ToolResult(
+                result.toolUseId(),
+                result.content(),
+                result.isError()
+            ));
+
+            log.debug("Tool {} result: {}", toolUse.name(), result.isError() ? "ERROR" : "SUCCESS");
+        }
+
+        return results;
     }
 
     /**
