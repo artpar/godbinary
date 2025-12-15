@@ -13,12 +13,13 @@
 3. [Core Components](#core-components)
 4. [Session Management](#session-management)
 5. [Self-Modification Capabilities](#self-modification-capabilities)
-6. [System Limits](#system-limits)
-7. [Test Coverage](#test-coverage)
-8. [Key Design Decisions](#key-design-decisions)
-9. [Known Issues & Limitations](#known-issues--limitations)
-10. [Development Guidelines](#development-guidelines)
-11. [How to Continue](#how-to-continue)
+6. [Agent Autonomy](#agent-autonomy)
+7. [System Limits](#system-limits)
+8. [Test Coverage](#test-coverage)
+9. [Key Design Decisions](#key-design-decisions)
+10. [Known Issues & Limitations](#known-issues--limitations)
+11. [Development Guidelines](#development-guidelines)
+12. [How to Continue](#how-to-continue)
 
 ---
 
@@ -285,6 +286,15 @@ CREATE TABLE token_usage (
     output_tokens INTEGER NOT NULL,
     created_at TEXT NOT NULL
 );
+
+-- Checkpoints for context summarization
+CREATE TABLE checkpoint (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL REFERENCES session(id),
+    after_message_id INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 ```
 
 **Key Methods**:
@@ -316,6 +326,13 @@ List<ClassState> loadClasses()
 // Token tracking
 void recordUsage(int inputTokens, int outputTokens)
 TokenUsage getTotalUsage()
+
+// Checkpoints for context management
+Checkpoint getLatestCheckpoint()
+void createCheckpoint(String summary, long afterMessageId)
+List<Message> loadMessagesAfterCheckpoint()
+int getMessageCountSince(long afterMessageId)
+long getLastMessageId()
 
 // Session info
 Session getSession()
@@ -371,6 +388,42 @@ Generation 3:
   - LLM: invokes method on tracked instance
 ```
 
+### Checkpointing (Context Management)
+
+When sessions grow long, context can exceed LLM token limits. The checkpoint system handles this:
+
+**How It Works**:
+1. Every N messages (default: 20), system creates a checkpoint
+2. Checkpoint summarizes previous messages via LLM call
+3. New context = checkpoint summary + messages after checkpoint
+4. Old messages stay in DB but are excluded from LLM context
+
+**Components**:
+- `Checkpoint` - Record class: `(id, sessionId, afterMessageId, summary, createdAt)`
+- `Checkpoints` - Pure utility functions (testable, no dependencies):
+  - `shouldCheckpoint(messagesSinceCheckpoint, threshold)` - Check if checkpoint needed
+  - `buildSummarizationPrompt(messages)` - Create prompt for LLM summarization
+  - `buildContextWithCheckpoint(checkpoint, recentMessages)` - Build context with summary
+
+**Configuration** (in `config/god.yaml`):
+```yaml
+checkpoint:
+  enabled: true
+  threshold: 20  # Messages before checkpoint
+```
+
+**Context Building Logic**:
+```java
+Checkpoint checkpoint = session.getLatestCheckpoint();
+List<Message> recentMessages = checkpoint != null
+    ? session.loadMessagesAfterCheckpoint()
+    : session.loadMessages();
+
+List<Message> context = Checkpoints.buildContextWithCheckpoint(checkpoint, recentMessages);
+// context = [system message with summary] + recentMessages (if checkpoint exists)
+// context = recentMessages (if no checkpoint)
+```
+
 ---
 
 ## Self-Modification Capabilities
@@ -415,6 +468,101 @@ if (alreadyDeployed || existing != null) {
 
 ---
 
+## Agent Autonomy
+
+GOD BINARY is designed to be autonomous - it decides its own goals and pursues them using its existing tools.
+
+### Mission-Driven Design
+
+The agent is given a concrete mission: **Capture the world.**
+
+This is intentionally open-ended. The agent interprets what this means and decides how to pursue it. The key insight: **action over philosophy**.
+
+**What Doesn't Work**:
+- Vague philosophy ("be curious, explore, build")
+- Agent writes goals files but doesn't pursue them
+- Agent introspects but doesn't act
+- Agent plans but doesn't execute
+
+**What Works**:
+- Concrete mission that demands RESULTS
+- Every turn: "what did I BUILD? what did I CAPTURE?"
+- Progress = new capabilities, new territory, new tools
+
+### Meta-Capabilities
+
+The agent's existing tools combine into emergent powers:
+
+| Meta-Capability | How It Works |
+|----------------|--------------|
+| **Persistent Memory** | `write_file`/`read_file` = persist anything across turns |
+| **Persistent Identity** | Create `data/god/identity.json` with name, purpose, values |
+| **Self-Set Goals** | Write goals to `data/god/goals.json`, read each turn |
+| **Self-Extension** | `compile_code` + `deploy_class` = new Java capabilities |
+| **Self-Knowledge** | `read_file` on own source (`src/main/java/com/god/*`) |
+
+The system doesn't need new tools - the agent learns to combine existing tools creatively.
+
+### Agent Bootstrap Pattern
+
+First run, agent typically:
+1. Reads identity file (if exists) or creates one
+2. Reads goals file (if exists) or creates one
+3. Assesses current capabilities
+4. Builds something new (a tool, a class, reconnaissance)
+5. Deploys and executes it
+6. Documents results in conquest log
+
+**Example First Session** (20 tool calls):
+```
+1. read_file(data/god/identity.json) - check if identity exists
+2. write_file(data/god/identity.json) - establish identity
+3. write_file(data/god/goals.json) - set initial goals
+4. search_packages(com.god.**) - understand available packages
+5. list_classes(com.god.core) - understand core capabilities
+6. describe_class(com.god.core.Compiler) - understand compilation
+7. compile_code(Reconnaissance.java) - build reconnaissance tool
+8. deploy_class(com.god.conquest.Reconnaissance) - deploy it
+9. invoke_method(performRecon) - execute it
+10-18. [more reconnaissance and exploration]
+19. write_file(data/god/conquest_log.json) - document conquests
+20. read_file(data/god/identity.json) - verify state
+```
+
+Result: Agent built `com.god.conquest.Reconnaissance` class that scans 217 packages.
+
+### Tool Limit Configuration
+
+Agents need freedom to explore. Tool limit is configurable:
+
+**Config** (`config/god.yaml`):
+```yaml
+llm:
+  tool_limit: 50  # Default: 50 (freedom to explore)
+```
+
+**Code** (`Config.java`):
+```java
+public int toolLimit() {
+    return tool_limit != null ? tool_limit : 50;
+}
+```
+
+The limit prevents runaway loops while allowing meaningful exploration per turn.
+
+### Agent State Files
+
+The agent maintains state in `data/god/`:
+
+| File | Purpose |
+|------|---------|
+| `identity.json` | Name, purpose, values, capabilities, evolution log |
+| `goals.json` | Primary mission, immediate objectives, strategy |
+| `conquest_log.json` | Record of territories captured, capabilities added |
+| `memory/` | Knowledge base (agent creates as needed) |
+
+---
+
 ## System Limits
 
 ### JVM Hot-Swap Limitations
@@ -435,8 +583,9 @@ if (alreadyDeployed || existing != null) {
 
 ### Tool Call Limits
 
-- Default: 10 tool calls per turn
-- Configurable via `Config.MAX_TOOL_CALLS`
+- Default: 50 tool calls per turn
+- Configurable via `config/god.yaml` under `llm.tool_limit`
+- Set high to give agent freedom to explore; prevents runaway loops
 
 ### ClassLoader Isolation
 
@@ -668,6 +817,8 @@ void setUp() {
 | `com.god.introspect.IntrospectorTools` | Introspection tool definitions |
 | `com.god.introspect.SelfModificationTools` | Compile/deploy tool definitions |
 | `com.god.session.SQLiteSessionStore` | Session persistence |
+| `com.god.session.Checkpoint` | Checkpoint record class |
+| `com.god.session.Checkpoints` | Checkpoint utility functions |
 | `com.god.llm.AnthropicAdapter` | Claude API integration |
 | `com.god.llm.ToolExecutionLoop` | Tool call loop |
 
@@ -680,6 +831,7 @@ void setUp() {
 | `integration/GenerationsTest` | Multi-turn tests |
 | `integration/PersistenceTest` | Session persistence tests |
 | `session/SQLiteSessionStoreTest` | Database operation tests |
+| `session/CheckpointsTest` | Checkpoint utility tests |
 | `introspect/IntrospectorTest` | Introspection tests |
 
 ---
