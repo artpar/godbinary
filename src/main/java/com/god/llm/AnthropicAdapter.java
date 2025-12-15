@@ -27,25 +27,30 @@ import java.util.*;
 public class AnthropicAdapter implements LLMAdapter {
     private static final Logger log = LoggerFactory.getLogger(AnthropicAdapter.class);
     private static final String API_URL = "https://api.anthropic.com/v1/messages";
-    private static final int MAX_TOOL_ITERATIONS = 10;
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     private final String apiKey;
     private final String defaultModel;
+    private final int maxToolIterations;
 
     public AnthropicAdapter(String apiKey) {
-        this(apiKey, "claude-haiku-4-5-20241022");
+        this(apiKey, "claude-haiku-4-5-20241022", 50);
     }
 
     public AnthropicAdapter(String apiKey, String defaultModel) {
+        this(apiKey, defaultModel, 50);
+    }
+
+    public AnthropicAdapter(String apiKey, String defaultModel, int maxToolIterations) {
         this.apiKey = apiKey;
         this.defaultModel = defaultModel;
+        this.maxToolIterations = maxToolIterations;
         this.httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(30))
             .build();
         this.objectMapper = new ObjectMapper();
-        log.info("AnthropicAdapter initialized with model: {}", defaultModel);
+        log.info("AnthropicAdapter initialized with model: {}, tool limit: {}", defaultModel, maxToolIterations);
     }
 
     @Override
@@ -77,7 +82,7 @@ public class AnthropicAdapter implements LLMAdapter {
 
     @Override
     public ChatResponse chatStreamWithTools(ChatRequest request, ToolRegistry tools, StreamHandler handler) throws LLMException {
-        ToolExecutionLoop loop = new ToolExecutionLoop(tools, MAX_TOOL_ITERATIONS);
+        ToolExecutionLoop loop = new ToolExecutionLoop(tools, maxToolIterations);
         return loop.execute(request, this::chatStream, handler);
     }
 

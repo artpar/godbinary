@@ -36,6 +36,7 @@ public record Config(
         String api_key,
         String model,
         Integer max_tokens,
+        Integer tool_limit,
         Double temperature,
         Boolean streaming,
         ThinkingConfig thinking
@@ -62,6 +63,10 @@ public record Config(
 
         public int thinkingBudget() {
             return thinking != null && thinking.budget_tokens != null ? thinking.budget_tokens : 4000;
+        }
+
+        public int toolLimit() {
+            return tool_limit != null ? tool_limit : 50;  // Default: 50 (freedom to explore)
         }
     }
 
@@ -100,8 +105,9 @@ public record Config(
             new LLMConfig(
                 "anthropic",
                 System.getenv("ANTHROPIC_API_KEY"),
-                "claude-haiku-4-5-20241022",  // Default to Haiku 4.5
+                "claude-haiku-4-5-20241022",
                 8192,
+                50,    // tool limit: freedom to explore
                 null,
                 true,  // streaming enabled by default
                 new ThinkingConfig(false, 4000)  // thinking disabled by default
