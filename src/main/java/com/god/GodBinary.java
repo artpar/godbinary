@@ -6,6 +6,8 @@ import com.god.session.TokenUsage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 /**
@@ -15,17 +17,19 @@ import java.util.List;
  *   godbinary [options] <prompt>
  *
  * Options:
- *   -s, --session <name>  Use named session (default: 'default')
+ *   -s, --session <name>  Use named session (default: timestamp-based)
  *   -l, --list            List all sessions
  *   -h, --help            Show help
  *   --clear               Clear session and start fresh
  */
 public final class GodBinary {
     private static final Logger log = LoggerFactory.getLogger(GodBinary.class);
+    private static final DateTimeFormatter SESSION_NAME_FORMAT =
+        DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
     public static void main(String[] args) {
-        // Parse arguments
-        String sessionName = "default";
+        // Parse arguments - default to timestamp-based session name
+        String sessionName = "session-" + LocalDateTime.now().format(SESSION_NAME_FORMAT);
         boolean listSessions = false;
         boolean clearSession = false;
         String prompt = null;
@@ -132,7 +136,7 @@ public final class GodBinary {
         System.out.println("Usage: godbinary [options] <prompt>");
         System.out.println();
         System.out.println("Options:");
-        System.out.println("  -s, --session <name>  Use named session (default: 'default')");
+        System.out.println("  -s, --session <name>  Use named session (default: timestamp-based)");
         System.out.println("  -l, --list            List all sessions");
         System.out.println("  -h, --help            Show this help");
         System.out.println("  --clear               Clear session history before running");
