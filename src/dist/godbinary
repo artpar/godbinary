@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+#
+# GOD BINARY - Self-modifying AI agent launcher
+#
+# Requirements:
+#   - JDK 21+ (not JRE - runtime compilation requires javac)
+#   - ANTHROPIC_API_KEY environment variable
+#
+
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+JAR="$SCRIPT_DIR/godbinary.jar"
+
+# Check JAR exists
+if [ ! -f "$JAR" ]; then
+    echo "Error: godbinary.jar not found in $SCRIPT_DIR"
+    exit 1
+fi
+
+# Check for JDK (not JRE) - we need javac for runtime compilation
+if ! command -v javac &>/dev/null; then
+    echo "Error: JDK 21+ required (javac not found)"
+    echo "GOD BINARY requires runtime Java compilation."
+    echo "Install a JDK, not just a JRE."
+    exit 1
+fi
+
+# Check Java version
+JAVA_VERSION=$(java -version 2>&1 | head -1 | cut -d'"' -f2 | cut -d'.' -f1)
+if [ "$JAVA_VERSION" -lt 21 ] 2>/dev/null; then
+    echo "Error: Java 21+ required (found version $JAVA_VERSION)"
+    exit 1
+fi
+
+# Check for API key
+if [ -z "$ANTHROPIC_API_KEY" ]; then
+    echo "Warning: ANTHROPIC_API_KEY not set"
+fi
+
+# Run GOD BINARY
+exec java \
+    --add-opens=java.base/java.lang=ALL-UNNAMED \
+    -jar "$JAR" \
+    "$@"

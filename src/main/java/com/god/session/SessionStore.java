@@ -105,6 +105,46 @@ public interface SessionStore extends AutoCloseable {
      */
     int getMessageCountSince(long afterMessageId);
 
+    // --- Memory Management ---
+
+    /**
+     * Save or update a memory entry.
+     *
+     * @param path    the memory path (e.g., "/memories/notes.txt")
+     * @param content the content to store
+     */
+    void saveMemory(String path, String content);
+
+    /**
+     * Load a memory entry by path.
+     *
+     * @param path the memory path
+     * @return the content, or null if not found
+     */
+    String loadMemory(String path);
+
+    /**
+     * List all memory paths.
+     *
+     * @return list of memory paths
+     */
+    List<String> listMemories();
+
+    /**
+     * Delete a memory entry.
+     *
+     * @param path the memory path to delete
+     */
+    void deleteMemory(String path);
+
+    /**
+     * Rename a memory entry.
+     *
+     * @param oldPath the current path
+     * @param newPath the new path
+     */
+    void renameMemory(String oldPath, String newPath);
+
     /**
      * Close the store and release resources.
      */

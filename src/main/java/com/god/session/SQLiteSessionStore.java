@@ -313,10 +313,22 @@ public class SQLiteSessionStore implements SessionStore {
                 )
                 """);
 
+            stmt.executeUpdate("""
+                CREATE TABLE IF NOT EXISTS memory (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id INTEGER NOT NULL REFERENCES session(id),
+                    path TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(session_id, path)
+                )
+                """);
+
             stmt.executeUpdate("CREATE INDEX IF NOT EXISTS idx_message_session ON message(session_id)");
             stmt.executeUpdate("CREATE INDEX IF NOT EXISTS idx_checkpoint_session ON checkpoint(session_id)");
             stmt.executeUpdate("CREATE INDEX IF NOT EXISTS idx_content_message ON content_block(message_id)");
             stmt.executeUpdate("CREATE INDEX IF NOT EXISTS idx_class_session ON class_state(session_id)");
+            stmt.executeUpdate("CREATE INDEX IF NOT EXISTS idx_memory_session ON memory(session_id)");
         }
     }
 
@@ -738,6 +750,93 @@ public class SQLiteSessionStore implements SessionStore {
             }
         } catch (SQLException e) {
             throw new RuntimeException("Failed to get message count since", e);
+        }
+    }
+
+    // --- Memory Management ---
+
+    @Override
+    public void saveMemory(String path, String content) {
+        try (PreparedStatement stmt = connection.prepareStatement("""
+                INSERT INTO memory (session_id, path, content, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(session_id, path) DO UPDATE SET
+                    content = excluded.content,
+                    updated_at = excluded.updated_at
+                """)) {
+            stmt.setLong(1, sessionId);
+            stmt.setString(2, path);
+            stmt.setString(3, content);
+            stmt.setString(4, Instant.now().toString());
+            stmt.executeUpdate();
+            log.debug("Saved memory: {}", path);
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to save memory", e);
+        }
+    }
+
+    @Override
+    public String loadMemory(String path) {
+        try (PreparedStatement stmt = connection.prepareStatement(
+                "SELECT content FROM memory WHERE session_id = ? AND path = ?")) {
+            stmt.setLong(1, sessionId);
+            stmt.setString(2, path);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getString("content");
+                }
+                return null;
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to load memory", e);
+        }
+    }
+
+    @Override
+    public List<String> listMemories() {
+        List<String> paths = new ArrayList<>();
+        try (PreparedStatement stmt = connection.prepareStatement(
+                "SELECT path FROM memory WHERE session_id = ? ORDER BY path")) {
+            stmt.setLong(1, sessionId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    paths.add(rs.getString("path"));
+                }
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to list memories", e);
+        }
+        return paths;
+    }
+
+    @Override
+    public void deleteMemory(String path) {
+        try (PreparedStatement stmt = connection.prepareStatement(
+                "DELETE FROM memory WHERE session_id = ? AND path = ?")) {
+            stmt.setLong(1, sessionId);
+            stmt.setString(2, path);
+            stmt.executeUpdate();
+            log.debug("Deleted memory: {}", path);
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to delete memory", e);
+        }
+    }
+
+    @Override
+    public void renameMemory(String oldPath, String newPath) {
+        try (PreparedStatement stmt = connection.prepareStatement(
+                "UPDATE memory SET path = ?, updated_at = ? WHERE session_id = ? AND path = ?")) {
+            stmt.setString(1, newPath);
+            stmt.setString(2, Instant.now().toString());
+            stmt.setLong(3, sessionId);
+            stmt.setString(4, oldPath);
+            int updated = stmt.executeUpdate();
+            if (updated == 0) {
+                throw new IllegalArgumentException("Memory not found: " + oldPath);
+            }
+            log.debug("Renamed memory: {} -> {}", oldPath, newPath);
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to rename memory", e);
         }
     }
 

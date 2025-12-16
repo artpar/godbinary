@@ -14,13 +14,16 @@ import java.util.List;
  * GOD BINARY - Self-modifying LLM-powered program.
  *
  * CLI Usage:
- *   godbinary [options] <prompt>
+ *   godbinary [options] [prompt]
  *
  * Options:
  *   -s, --session <name>  Use named session (default: timestamp-based)
+ *   -c, --continue        Continue the most recent session
  *   -l, --list            List all sessions
  *   -h, --help            Show help
  *   --clear               Clear session and start fresh
+ *
+ * If no prompt is provided, defaults to "continue".
  */
 public final class GodBinary {
     private static final Logger log = LoggerFactory.getLogger(GodBinary.class);
@@ -32,6 +35,7 @@ public final class GodBinary {
         String sessionName = "session-" + LocalDateTime.now().format(SESSION_NAME_FORMAT);
         boolean listSessions = false;
         boolean clearSession = false;
+        boolean continueLatest = false;
         String prompt = null;
 
         for (int i = 0; i < args.length; i++) {
@@ -42,6 +46,7 @@ public final class GodBinary {
                     }
                 }
                 case "-l", "--list" -> listSessions = true;
+                case "-c", "--continue" -> continueLatest = true;
                 case "-h", "--help" -> {
                     printHelp();
                     return;
@@ -62,13 +67,20 @@ public final class GodBinary {
                 return;
             }
 
-            // Require prompt
+            // Continue most recent session
+            if (continueLatest) {
+                List<String> sessions = SQLiteSessionStore.listSessions();
+                if (sessions.isEmpty()) {
+                    System.out.println("\u001B[31mNo existing sessions to continue\u001B[0m");
+                    System.exit(1);
+                }
+                sessionName = sessions.get(0);  // Most recent first
+                System.out.println("\u001B[2mContinuing session: " + sessionName + "\u001B[0m");
+            }
+
+            // Default prompt is "continue" if none provided
             if (prompt == null) {
-                printBanner();
-                System.out.println("\u001B[31mError: No prompt provided\u001B[0m");
-                System.out.println();
-                printHelp();
-                System.exit(1);
+                prompt = "continue";
             }
 
             // Load config
@@ -133,15 +145,20 @@ public final class GodBinary {
     }
 
     private static void printHelp() {
-        System.out.println("Usage: godbinary [options] <prompt>");
+        System.out.println("Usage: godbinary [options] [prompt]");
         System.out.println();
         System.out.println("Options:");
         System.out.println("  -s, --session <name>  Use named session (default: timestamp-based)");
+        System.out.println("  -c, --continue        Continue the most recent session");
         System.out.println("  -l, --list            List all sessions");
         System.out.println("  -h, --help            Show this help");
         System.out.println("  --clear               Clear session history before running");
         System.out.println();
+        System.out.println("If no prompt is provided, defaults to 'continue'.");
+        System.out.println();
         System.out.println("Examples:");
+        System.out.println("  godbinary                              # New session with default prompt");
+        System.out.println("  godbinary -c                           # Continue most recent session");
         System.out.println("  godbinary \"explore available packages\"");
         System.out.println("  godbinary -s experiment \"start a new experiment\"");
         System.out.println("  godbinary --clear \"start fresh\"");

@@ -4,6 +4,7 @@ import com.god.core.Compiler;
 import com.god.core.Deployer;
 import com.god.introspect.IntrospectorTools;
 import com.god.introspect.SelfModificationTools;
+import com.god.llm.tool.native_.NativeTools;
 import com.god.llm.AnthropicAdapter;
 import com.god.llm.LLMAdapter;
 import com.god.llm.StreamHandler;
@@ -122,7 +123,17 @@ public class SingleTurnRunner implements AutoCloseable {
             compiler, deployer, workingDir, introspectorTools.getIntrospector(), session);
         selfModTools.registerWith(tools);
 
-        log.info("Registered {} tools (introspection + self-modification)", tools.getDefinitions().size());
+        // Register native Claude-compatible tools (bash, text editor, memory, web fetch, etc.)
+        NativeTools.builder()
+            .sessionStore(session)
+            .compiler(compiler)
+            .deployer(deployer)
+            .workingDir(workingDir)
+            .registry(tools)
+            .build()
+            .registerAll(tools);
+
+        log.info("Registered {} tools (introspection + self-modification + native)", tools.getDefinitions().size());
     }
 
     /**
