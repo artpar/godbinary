@@ -1,5 +1,22 @@
 # GOD Binary
 
+> ## ⚠️ WARNING: RUN AT YOUR OWN RISK ⚠️
+>
+> **This is GOD BINARY, not child's play.**
+>
+> This system executes LLM-generated code with **full JVM access**, **no sandboxing**, and **no restrictions**. It can:
+> - Execute arbitrary shell commands
+> - Read/write any file on your system
+> - Make network requests anywhere
+> - Modify its own code at runtime
+> - Do literally anything a Java program can do
+>
+> **DO NOT run this on a production machine or with sensitive data accessible.**
+>
+> You have been warned. Proceed at your own risk.
+
+---
+
 A self-modifying, LLM-powered autonomous Java program that can compile, deploy, and hot-swap code at runtime.
 
 ## Overview
